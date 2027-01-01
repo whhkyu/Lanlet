@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f5f7">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101114">
+<title>Lanlet 近传 · 局域网文件互传</title>
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script defer src="/qr.js"></script>
+<script defer src="/app.js"></script>
+</head>
+<body>
+<header><div class="wrap top">
+  <div class="brand"><img src="/logo.svg" width="40" height="40" alt=""><b>近传</b><span>局域网文件互传</span></div>
+  <div class="flex actions"><span class="net" id="net" hidden><i></i><span>已连接</span></span>
+    <button class="icon" id="help" aria-label="使用说明" title="使用说明" data-icon="help"></button>
+    <button class="exit" id="exit" data-icon="power" hidden>结束互传</button>
+  </div>
+</div></header>
+<main class="wrap">
+<section id="status" class="panel centered" aria-live="polite"><div class="loading"></div>正在连接…</section>
+<section id="join" class="panel auth" hidden>
+  <div class="auth-top"><img src="/plane.svg" alt=""></div>
+  <form id="joinform"><h1>加入互传</h1><p>输入主机页面上的 6 位连接码</p>
+  <label for="code">连接码</label>
+  <input type="text" class="codein" id="code" inputmode="numeric" maxlength="7" autocomplete="one-time-code" placeholder="000 000" required>
+  <label for="alias">我的设备名称</label><input id="alias" maxlength="24" required autocomplete="off">
+  <div class="warn" id="joinmsg" role="alert"></div>
+  <button class="primary wide" type="submit" data-icon="link">连接设备</button>
+  <small>文件将保存在主机的收件箱中</small></form>
+</section>
+<div id="app" hidden>
+  <section class="stage" id="stage">
+    <div class="dots"></div><img class="plane" src="/plane.svg" draggable="false" alt="">
+    <div class="send">
+      <h1>发送文件</h1><p class="desktop-hint">将文件拖到这里，或直接粘贴截图</p><p class="mobile-hint">分享给已连接的设备</p>
+      <div class="flex sendactions">
+        <button id="choose" class="bright" data-icon="plus">选择文件</button>
+        <button id="text" class="glass" data-icon="text">发文字</button>
+      </div>
+    </div><input type="file" id="picker" hidden multiple>
+  </section>
+  <section class="panel connect" id="connect">
+    <div class="heading"><h2>连接设备</h2><button class="subtle" id="rekey" data-icon="rotate" title="更换连接码并断开已加入的设备">更换连接码</button></div>
+    <div id="address-block">
+      <div class="invite"><button id="qr" title="放大二维码" aria-label="放大二维码"></button>
+        <div class="instructions"><div class="label">连接码</div><div id="pin"></div>
+        <p>扫码直接加入，或在浏览器输入下方网址和连接码。</p></div>
+      </div>
+      <div class="addr"><button class="address" title="复制地址" id="address"></button>
+        <button class="subtle" id="switch-address" type="button" hidden>用 IP</button>
+        <button id="copy" class="icon" title="复制地址" aria-label="复制地址" data-icon="copy"></button>
+      </div>
+      <div class="nic flex" id="nic-box"><span data-icon="wifi"></span><select id="nic" aria-label="切换局域网地址"></select></div>
+    </div>
+    <div class="nocard" id="nolink" hidden>未找到可用的局域网地址。请连接 Wi-Fi 或网线，退出近传后重新打开。</div>
+  </section>
+  <div id="queue" class="panel" hidden><div class="heading"><h2>正在传输 <em id="qcount"></em></h2><button class="subtle" id="stopall">取消全部</button></div><div id="jobs"></div></div>
+  <section class="panel files">
+    <div class="heading fileheader"><h2>共享文件 <em id="count">0</em></h2>
+      <div class="flex filetools">
+        <button class="icon" id="find" title="搜索文件" aria-label="搜索文件" data-icon="search"></button>
+        <button class="subtle" id="folder" data-icon="folder" hidden>收件文件夹</button>
+        <button class="icon" id="refresh" data-icon="rotate" title="刷新文件列表" aria-label="刷新文件列表"></button>
+      </div>
+    </div>
+    <div class="search" hidden id="searchbox"><span data-icon="search"></span><input id="keyword" type="search" placeholder="搜索文件名或发送设备" aria-label="搜索文件名或发送设备"><button id="closed" class="icon" data-icon="x" aria-label="关闭搜索"></button></div>
+    <div class="filters" hidden id="filters"><button data-filter="all" class="active">全部</button><button data-filter="others">收到的</button><button data-filter="mine">我发送的</button></div>
+    <div class="empty" id="empty"><img src="/empty.svg" alt=""><strong>还没有共享文件</strong><p>发送后，已连接的设备都能在这里下载</p></div>
+    <div id="rows"></div>
+  </section>
+  <aside class="panel peers">
+    <div class="heading"><h2>在线设备 <em id="people">1</em></h2></div>
+    <div id="devices"></div>
+    <div id="space" class="storage" hidden><div class="foot"><span>主机储存空间</span><span id="free"></span></div><div class="capacity" hidden><i id="used"></i></div></div>
+    <p class="note" id="note"></p>
+  </aside>
+</div>
+<footer><span data-icon="wifi"></span><span>局域网直传</span><span class="sep">·</span><span>请在可信网络中使用</span></footer>
+</main>
+<div id="drag" hidden><span data-icon="upload"></span>松开即可发送</div>
+<div id="overlay" hidden><section role="dialog" class="modal panel" aria-modal="true" aria-labelledby="mtitle">
+ <div class="heading"><h2 id="mtitle"></h2><button id="mx" class="icon" data-icon="x" aria-label="关闭"></button></div>
+ <div id="mbody"></div><div class="flex m-buttons"><button class="secondary" id="back">取消</button><button class="primary" id="ok">确认</button></div>
+</section></div>
+<div id="toast" class="toast" role="status" hidden></div>
+</body></html>
