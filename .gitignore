@@ -1,0 +1,24 @@
+# Build outputs and packaged assets
+/dist/
+/web/qr.js
+/web/licenses.txt
+*.exe
+*.pdb
+*.zip
+
+# Never publish transfers, partial uploads or test browser profiles
+近传收件箱/
+.jc-*.part
+/tests/tmp*/
+/tests/*.png
+*.log
+*.dmp
+
+# Local tooling
+.vs/
+.vscode/
+.venv/
+__pycache__/
+*.py[cod]
+Thumbs.db
+.DS_Store
