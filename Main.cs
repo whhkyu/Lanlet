@@ -16,7 +16,7 @@ namespace JinChuan
 #if TEST
             if (args.Length != 1)
                 return 1;
-            var h = new Hub(args[0]);
+            var h = new Hub(args[0], Path.Combine(args[0], ".test-settings"));
             h.End = () => new System.Threading.Timer(
                 _ => Environment.Exit(0), null, 200, Timeout.Infinite);
             try
@@ -81,7 +81,7 @@ namespace JinChuan
                                        catch
                                        {
                                            MessageBox.Show(
-                                               "无法打开文件夹，请将近传放在可写入的文件夹中再试。", "近传");
+                                               "无法打开收件箱，请确认近传有权写入所在文件夹。", "近传");
                                        }
                                    });
                     menu.Items.Add(new ToolStripSeparator());
@@ -89,13 +89,13 @@ namespace JinChuan
                         "结束互传并退出", null,
                         (s, e) =>
                         {
-                            if (MessageBox.Show("所有连接和正在进行的传输将停止，已收到的文件会保留。",
+                            if (MessageBox.Show("所有设备将断开连接。收件箱中的文件会保留。",
                                                 "结束本次互传？", MessageBoxButtons.OKCancel,
                                                 MessageBoxIcon.Question) == DialogResult.OK)
                                 close();
                         });
                     tray.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-                    tray.Text = "Lanlet 近传 · 双击打开，右键退出";
+                    tray.Text = "Lanlet 近传 · 双击打开，右键查看菜单";
                     tray.ContextMenuStrip = menu;
                     tray.DoubleClick += (s, e) => open();
                     tray.Visible = true;

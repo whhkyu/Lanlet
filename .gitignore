@@ -8,6 +8,8 @@
 
 # Never publish transfers, partial uploads or test browser profiles
 近传收件箱/
+trusted-devices.json*
+.test-settings/
 .jc-*.part
 /tests/tmp*/
 /tests/*.png

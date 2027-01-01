@@ -80,7 +80,7 @@ def compile_host(test):
     ]
     args.extend(["/define:TEST", "/target:exe"] if test else ["/target:winexe"])
     args.extend("/resource:web/" + name + "," + name for name in ASSETS)
-    subprocess.run(args + ["Main.cs", "Relay.cs", "ShortLink.cs"], cwd=ROOT, check=True)
+    subprocess.run(args + ["Main.cs", "Relay.cs", "DeviceTrust.cs", "History.cs", "ShortLink.cs"], cwd=ROOT, check=True)
     print(target.name, target.stat().st_size, "bytes")
     return target
 

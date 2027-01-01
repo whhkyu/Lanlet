@@ -17,7 +17,7 @@ using System.Drawing;
 [assembly: AssemblyTitle("Lanlet · 近传")]
 [assembly: AssemblyProduct("Lanlet")]
 [assembly: AssemblyDescription("Lanlet 近传 · Windows 局域网文件互传")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 namespace JinChuan
 {
     sealed class Problem : Exception
@@ -252,6 +252,8 @@ namespace JinChuan
         public string Id, Key, Name, Kind;
         public bool Host;
         public DateTime Last;
+        public string TrustId, Proposal;
+        public DateTime ProposalDeadline;
     }
     sealed class Shared
     {
@@ -266,7 +268,7 @@ namespace JinChuan
         public DateTime Touched;
     }
     // Session state lives in memory. Completed files stay on disk after shutdown.
-    sealed class Hub
+    sealed partial class Hub
     {
         public const int Chunk = 8 * 1024 * 1024;
         readonly object gate = new object();
@@ -333,9 +335,10 @@ namespace JinChuan
             }
             failures.Clear();
         }
-        public Hub(string path)
+        public Hub(string path, string trustDirectory = null)
         {
             Root = Path.GetFullPath(path);
+            trusted = new TrustStore(trustDirectory);
             Codes();
             members[host.Key] = host;
             var asm = Assembly.GetExecutingAssembly();
@@ -458,7 +461,7 @@ namespace JinChuan
                                     }
                                     catch (IOException)
                                     {
-                                        r.Error(500, "读写中断，请检查网络和剩余空间。");
+                                        r.Error(500, "文件读写中断，请检查网络和存储空间。");
                                     }
                                     catch (Exception)
                                     {
@@ -487,6 +490,7 @@ namespace JinChuan
             lock (gate)
             {
                 var now = DateTime.UtcNow;
+                ExpireTrust(now);
                 foreach (var entry in members.Values
                              .Where(m => !m.Host && now - m.Last > TimeSpan.FromHours(4))
                              .ToArray())
@@ -562,16 +566,16 @@ namespace JinChuan
                         while (tries.Count > 0 && now - tries.Peek() > TimeSpan.FromMinutes(1))
                             tries.Dequeue();
                         if (tries.Count >= 6)
-                            throw new Problem(429, "尝试次数较多，请稍等一分钟或重新扫码。");
+                            throw new Problem(429, "尝试次数过多，请稍等一分钟或重新扫码。");
                         if (code != pin)
                         {
                             tries.Enqueue(now);
-                            throw new Problem(403, "连接码不正确或已失效，请查看主机上的新码。");
+                            throw new Problem(403, "连接码有误或已失效，请核对主机上显示的连接码。");
                         }
                         tries.Clear();
                     }
                     if (members.Count >= 100)
-                        throw new Problem(429, "当前连接数已满，请让主机更换连接码。");
+                        throw new Problem(429, "已达到设备连接上限，请稍后再试。");
                     string kind = Str(data, "kind");
                     if (!new[] { "phone", "pc", "pad", "game" }.Contains(kind))
                         kind = "pc";
@@ -581,20 +585,21 @@ namespace JinChuan
                 }
                 member.Last = DateTime.UtcNow;
             }
-            r.Json(new { ok = true }, 200,
-                   "Set-Cookie: " + Cookie + "=" + member.Key + "; Path=/; HttpOnly; SameSite=Strict\r\n");
+            r.Json(new { ok = true }, 200, SessionCookie(member.Key));
         }
         Member Auth(Request r)
         {
-            string key = "";
-            foreach (var t in r.Get("Cookie").Split(';'))
-                if (t.Trim().StartsWith(Cookie + "=", StringComparison.Ordinal))
-                    key = t.Trim().Substring(Cookie.Length + 1);
+            string key = ReadCookie(r, Cookie);
             Member m;
             lock (gate)
             {
                 if (!members.TryGetValue(key, out m) || (m.Host && !r.Loop))
                     throw new Problem(401, "请重新连接主机");
+                if (m.TrustId != null && trusted.Find(m.TrustId) == null)
+                {
+                    Revoke(m);
+                    throw new Problem(401, "信任期限已过，请重新连接");
+                }
                 m.Last = DateTime.UtcNow;
             }
             return m;
@@ -621,11 +626,14 @@ namespace JinChuan
                 return -1;
             }
         }
-        object State(Member me)
+        object State(Member me, out string cookieHeader)
         {
             lock (gate)
             {
                 var now = DateTime.UtcNow;
+                if (!members.ContainsKey(me.Key))
+                    throw new Problem(401, "请重新连接主机");
+                cookieHeader = ProposalCookie(me, now);
                 var invites = links.Where(l => !IPAddress.IsLoopback(l.Addr))
                                   .Select(l => new { url = "http://" + l.Addr + Suffix, name = l.Name,
                                                      alias = Alias(l) })
@@ -634,14 +642,19 @@ namespace JinChuan
                 invites.Add(new { url = "http://127.0.0.1:" + Port, name = "回环测试", alias = "jc.local" });
 #endif
                 return new {
-                    me = new { id = me.Id, name = me.Name, host = me.Host, kind = me.Kind },
+                    me = new { id = me.Id, name = me.Name, host = me.Host, kind = me.Kind,
+                               trusted = me.TrustId != null, saving = me.Proposal != null },
+                    trustedCount = me.Host ? trusted.Active().Count() : 0,
+                    trustError = me.Host && trusted.Unavailable,
                     free = me.Host ? Free() : -1,
                     capacity = me.Host ? Capacity() : -1,
                     chunk = Chunk,
                     invite = me.Host ? new { code = pin, secret = invitation, urls = invites } : null,
                     members = members.Values.Where(x => now - x.Last < TimeSpan.FromSeconds(27))
                                   .OrderByDescending(x => x.Host)
-                                  .Select(x => new { id = x.Id, name = x.Name, kind = x.Kind, host = x.Host })
+                                  .Select(x => new { id = x.Id, name = x.Name, kind = x.Kind, host = x.Host,
+                                                     trusted = (me.Host || x == me) && x.TrustId != null,
+                                                     saving = me.Host && x.Proposal != null })
                                   .ToArray(),
                     files = files
                                 .Select(f => new { id = f.Id, name = f.Title, size = f.Size, time = f.When,
@@ -654,16 +667,20 @@ namespace JinChuan
         {
             if (Root.Length > 205)
                 throw new Problem(400, "文件夹路径太长，请将程序移到较短的路径。");
+            var inbox = Directory.CreateDirectory(Path.GetDirectoryName(Root));
+            if ((inbox.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new Problem(400, "收件箱不能使用符号链接。");
             Directory.CreateDirectory(Root);
             if ((File.GetAttributes(Root) & FileAttributes.ReparsePoint) != 0)
-                throw new Problem(400, "收件目录不可使用链接。");
+                throw new Problem(400, "收件箱不能使用符号链接。");
         }
-        public void OpenFolder()
+        public void OpenFolder(bool history = false)
         {
             EnsureRoot();
 #if !TEST
             Process.Start(
-                new ProcessStartInfo("explorer.exe", "\"" + Root + "\"") { UseShellExecute = true });
+                new ProcessStartInfo("explorer.exe", "\"" + (history ? Path.GetDirectoryName(Root) : Root) +
+                                                     "\"") { UseShellExecute = true });
 #endif
         }
         void Begin(Request r, Member m, Dictionary<string, object> data)
@@ -684,11 +701,11 @@ namespace JinChuan
                     throw new Problem(401, "连接已失效");
                 if (pending.Count >= 48 || pending.Values.Count(t => t.Owner == m.Id) >= 6 ||
                     files.Count >= 5000)
-                    throw new Problem(429, "当前任务较多，请稍后再试。");
+                    throw new Problem(429, "正在传输的文件过多，请稍后再试。");
                 long space = Free();
                 if (space >= 0 &&
                     space - pending.Values.Sum(t => t.Total - t.Offset) - count < 128L * 1024 * 1024)
-                    throw new Problem(507, "主机空间不足，需预留 128 MB。");
+                    throw new Problem(507, "主机存储空间不足，请至少预留 128 MB。");
                 p.Temp = Path.Combine(Root, ".jc-" + p.Id + ".part");
                 using (File.Open(p.Temp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {}
                 pending[p.Id] = p;
@@ -720,7 +737,7 @@ namespace JinChuan
             {
                 p = GetPending(id, m);
                 if (p.Busy != 0)
-                    throw new Problem(409, "上一分块正在写入");
+                    throw new Problem(409, "正在保存上一部分数据，请稍后重试");
                 if (at != p.Offset || r.Length <= 0 || at > p.Total - r.Length)
                     throw new Problem(400, "传输进度不一致");
                 p.Busy = 1;
@@ -780,7 +797,7 @@ namespace JinChuan
                 {
                     var p = GetPending(id, m);
                     if (p.Busy != 0 || p.Offset != p.Total || new FileInfo(p.Temp).Length != p.Total)
-                        throw new Problem(409, "文件上传尚未结束");
+                        throw new Problem(409, "文件尚未上传完成");
                     string path;
                     int n = 0;
                     do
@@ -835,7 +852,7 @@ namespace JinChuan
                     var match = Regex.Match(range, @"^bytes=(\d{0,16})-(\d{0,16})$");
                     string from = match.Groups[1].Value, to = match.Groups[2].Value;
                     if (!match.Success || (from == "" && to == ""))
-                        throw new Problem(416, "范围无效");
+                        throw new Problem(416, "请求的文件范围无效");
                     if (from == "")
                         a = Math.Max(0, f.Size - long.Parse(to));
                     else
@@ -907,10 +924,31 @@ namespace JinChuan
                 Join(r);
                 return;
             }
+            if (post && r.Path == "/api/resume")
+            {
+                // A browser may send the JSON body in a later TCP segment. Read it
+                // before replying, even for an invalid cookie, to avoid a TCP reset.
+                r.Data();
+                Resume(r);
+                return;
+            }
             Member m = Auth(r);
             if (!post && r.Path == "/api/state")
             {
-                r.Json(State(m));
+                string cookieHeader;
+                var state = State(m, out cookieHeader);
+                r.Json(state, 200, cookieHeader);
+                return;
+            }
+            if (!post && r.Path == "/api/trusted")
+            {
+                r.Json(TrustList(m));
+                return;
+            }
+            if (!post && r.Path == "/api/history")
+            {
+                RequireHost(m);
+                r.Json(HistoryPage("", 0, true));
                 return;
             }
             if (!post)
@@ -923,6 +961,21 @@ namespace JinChuan
             }
             var data = r.Data();
             var id = Str(data, "id");
+            if (r.Path == "/api/history")
+            {
+                RequireHost(m);
+                int page;
+                if (!int.TryParse(Str(data, "page"), out page) || page < 0)
+                    throw new Problem(400, "页码无效");
+                r.Json(HistoryPage(Str(data, "query"), page, Str(data, "refresh") == "1"));
+                return;
+            }
+            if (r.Path == "/api/history/delete")
+            {
+                RequireHost(m);
+                r.Json(DeleteHistory(Str(data, "ids")));
+                return;
+            }
             if (r.Path == "/api/begin")
             {
                 Begin(r, m, data);
@@ -935,7 +988,7 @@ namespace JinChuan
             }
             if (r.Path == "/api/folder" && m.Host)
             {
-                OpenFolder();
+                OpenFolder(Str(data, "scope") == "history");
                 r.Json(new { ok = true });
                 return;
             }
@@ -955,12 +1008,35 @@ namespace JinChuan
                 r.Json(new { offset = offset });
                 return;
             }
+            string extra = "";
             lock (gate)
             {
+                if (!members.ContainsKey(m.Key))
+                    throw new Problem(401, "请重新连接主机");
                 switch (r.Path)
                 {
+                case "/api/trust":
+                case "/api/trust/cancel":
+                    ProposeTrust(m, id, r.Path.EndsWith("/cancel"));
+                    break;
+                case "/api/resume/confirm":
+                    ConfirmTrust(m, r);
+                    break;
+                case "/api/untrust":
+                    RequireHost(m);
+                    Untrust(id);
+                    break;
+                case "/api/forget":
+                    if (m.Host || m.TrustId == null)
+                        throw new Problem(403, "主机尚未信任此设备");
+                    Untrust(m.TrustId);
+                    extra = DeviceCookie("", 0) + SessionCookie("");
+                    break;
                 case "/api/name":
-                    m.Name = DeviceName(Str(data, "name"));
+                    string newName = DeviceName(Str(data, "name"));
+                    if (m.TrustId != null)
+                        trusted.Rename(m.TrustId, newName);
+                    m.Name = newName;
                     break;
                 case "/api/cancel":
                     if (pending.ContainsKey(id))
@@ -971,26 +1047,29 @@ namespace JinChuan
                     if (f != null)
                     {
                         if (f.Owner != m.Id && !m.Host)
-                            throw new Problem(403, "只能撤回自己发送的文件");
+                            throw new Problem(403, "只能停止共享自己发送的文件");
                         files.Remove(f);
                     }
                     break;
                 case "/api/rekey":
                     if (!m.Host)
-                        throw new Problem(403, "仅主机可更换连接码");
+                        throw new Problem(403, "只有主机可以更换连接码");
                     Codes();
-                    foreach (var item in members.Values.Where(x => !x.Host).ToArray())
+                    foreach (var item in members.Values.Where(x => !x.Host && x.TrustId == null).ToArray())
                         Revoke(item);
                     break;
                 case "/api/leave":
                     if (!m.Host)
+                    {
                         Revoke(m);
+                        extra = SessionCookie("");
+                    }
                     break;
                 default:
                     throw new Problem(404, "操作不存在");
                 }
             }
-            r.Json(new { ok = true });
+            r.Json(new { ok = true }, 200, extra);
         }
         void DownloadAsMember(Request r, string id)
         {
