@@ -2,6 +2,7 @@
 (() => {
   const $ = id => document.getElementById(id);
   const glyph = {
+    trust: 'M12 2 4 5v6c0 5 3 9 8 11 5-2 8-6 8-11V5l-8-3ZM8.5 12l2.5 2.5 4.5-5',
     plus: 'M12 5v14M5 12h14',
     text: 'M4 7V4h16v3M12 4v16M8 20h8',
     help: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M9.2 9a3 3 0 1 1 4.6 2.55Q12 12.4 12 14m0 3h.01',
@@ -22,6 +23,7 @@
     upload: 'M4 15v4q0 2 2 2h12q2 0 2-2v-4M12 16V3m-5 5 5-5 5 5',
     download: 'M4 16v3q0 2 2 2h12q2 0 2-2v-3M12 3v12m-5-5 5 5 5-5',
     stop: 'M5 5l14 14M19 5 5 19',
+    unshare: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M7 12h10',
     trash: 'M3 6h18M9 6V3h6v3M5 6l1 14q0 1 2 1h8q2 0 2-1l1-14M10 10v7m4-7v7',
     link: 'M10 13a5 5 0 0 0 7 .5l4-4a5 5 0 0 0-7-7L12 5M14 11a5 5 0 0 0-7-.5l-4 4a5 5 0 0 0 7 7l2-2.5',
     picture: 'M4 3h16q1 0 1 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 1-2M3 17l6-6 4 4 3-3 5 5M16 8h.1',
@@ -103,18 +105,23 @@
         $('ok').disabled = false
       }
     };
-    ($('mbody').querySelector('input,textarea') || $('ok')).focus({preventScroll: true})
+    const initial = red && fn ? $('back') : $('mbody').querySelector('input,textarea') || $('ok');
+    initial.focus({preventScroll: true})
   }
-  $('back').onclick = $('mx').onclick = hideDialog;
+  function dismissDialog() {
+    if (!$('ok').disabled) hideDialog()
+  }
+  $('back').onclick = $('mx').onclick = dismissDialog;
   $('overlay').onclick = e => {
-    if (e.target === $('overlay')) hideDialog()
+    if (e.target === $('overlay')) dismissDialog()
   };
   $('ok').onclick = () => popup && popup();
   document.addEventListener('keydown', e => {
     if (!popup) return;
     if (e.key === 'Escape')
-      hideDialog();
-    else if (e.key === 'Enter' && (e.target.nodeName === 'INPUT' || e.ctrlKey) && !$('ok').disabled) {
+      dismissDialog();
+    else if (e.key === 'Enter' && (e.target.nodeName === 'INPUT' || e.ctrlKey) &&
+             !$('ok').classList.contains('danger') && !$('ok').disabled) {
       e.preventDefault();
       popup()
     } else if (e.key === 'Tab') {
@@ -130,6 +137,7 @@
     phase = 'end';
     cycle++;
     hideDialog();
+    resetHistory();
     for (const id of ['app', 'exit', 'net', 'join']) $(id).hidden = true;
     const area = $('status');
     area.hidden = false;
@@ -145,6 +153,7 @@
     cycle++;
     phase = 'join';
     s = null;
+    resetHistory();
     listHash = inviteHash = membersHash = '';
     hideDialog();
     resetJobs();
@@ -190,7 +199,7 @@
     for (let y = 0; y < count; y++)
       for (let x = 0; x < count; x++)
         if (q.isDark(y, x)) d += 'M' + (x + 4) + ' ' + (y + 4) + 'h1v1h-1Z';
-    return '<svg xmlns="http://www.w3.org/2000/svg" aria-label="扫码加入互传" viewBox="0 0 ' +
+    return '<svg xmlns="http://www.w3.org/2000/svg" aria-label="扫码连接" viewBox="0 0 ' +
         (count + 8) + ' ' + (count + 8) + '"><rect width="100%" height="100%" fill="white"/><path d="' +
         d + '" fill="#111216"/></svg>';
   }
@@ -206,8 +215,8 @@
     $('address').title = '复制 ' + copyURL;
     $('address').classList.toggle('short-url', !!short);
     $('switch-address').hidden = !link.alias;
-    $('switch-address').textContent = short ? '用 IP' : '短网址';
-    $('switch-address').title = short ? '短网址打不开时，切换至数字地址' : '切换回短网址';
+    $('switch-address').textContent = short ? 'IP 地址' : '短网址';
+    $('switch-address').title = short ? '显示 IP 地址' : '显示短网址';
     $('qr').innerHTML = qr(qrUrl);
   }
   $('nic').onchange = () => {
@@ -223,7 +232,7 @@
     const big = node('div', 'bigqr');
     big.innerHTML = qr(qrUrl);
     section.append(big, node('div', 'bigpin', $('pin').textContent), node('div', 'bigaddr', copyURL));
-    modal('扫码加入互传', section, '完成')
+    modal('扫码连接', section, '完成')
   };
   async function copyText(text) {
     if (navigator.clipboard && window.isSecureContext) {
@@ -256,7 +265,7 @@
     let box = node('textarea');
     box.readOnly = true;
     box.value = text;
-    modal('长按选择并复制', box, '完成');
+    modal('请手动复制', box, '完成');
     box.select();
     return false
   }
@@ -309,7 +318,77 @@
     });
     inp.select()
   }
+  const deviceCode = m => m.id.slice(0, 4).toUpperCase();
+  function proposeTrust(m) {
+    if (m.saving) {
+      modal('撤回信任请求？', '此设备仍会保持连接。', '撤回请求', async () => {
+        await api('trust/cancel', {id: m.id});
+        await poll()
+      });
+      return
+    }
+    const body = node('div');
+    body.append(node('p', '', '请核对另一台设备上显示的名称和四位标识。'),
+        node('div', 'identity', m.name + ' · ' + deviceCode(m)),
+        node('p', '', '90 天内，对方可用同一浏览器自动连接并查看共享文件。请勿信任公用设备。'));
+    modal('信任此设备？', body, '信任', async () => {
+      await api('trust', {id: m.id});
+      await poll();
+      if (s?.members.some(item => item.id === m.id && item.saving))
+        toast('请勿关闭另一台设备上的近传页面')
+    })
+  }
+  async function manageTrust() {
+    try {
+      const {devices} = await api('trusted');
+      if (!s?.me.host) return;
+      const area = node('div', 'trusted-list');
+      if (s.trustError) {
+        area.append(node('p', '', '暂时无法读取信任列表。'))
+      } else if (!devices.length) {
+        area.append(node('p', '', '尚未信任任何设备'))
+      } else {
+        for (const d of devices) {
+          const row = node('div', 'peer'), info = node('div', 'fileinfo');
+          const date = new Date(d.expires).toLocaleDateString('zh-CN');
+          const title = node('div', 'name', d.name);
+          title.title = d.name;
+          info.append(title, node('div', 'sub', (d.online ? '在线' : '离线') + ' · ' + date + ' 到期'));
+          const remove = node('button', 'subtle trust-remove', '移除');
+          remove.setAttribute('aria-label', '从信任列表中移除「' + d.name + '」');
+          remove.onclick = () => modal('从信任列表中移除设备？',
+              '「' + d.name + '」' + (d.online ? '将断开连接并停止上传。' : '') +
+              '下次连接时需要扫码或输入连接码。', '移除设备',
+              async () => {
+                await api('untrust', {id: d.id});
+                await poll();
+                toast('已从信任列表中移除此设备')
+              }, true);
+          row.append(info, remove);
+          area.append(row)
+        }
+      }
+      modal('已信任的设备', area, '完成')
+    } catch (e) {
+      toast(e.message)
+    }
+  }
+  $('manage-trust').onclick = manageTrust;
+  $('forget').onclick = () => modal('取消对本机的信任？',
+      '本机将断开连接并停止上传。下次连接时需要扫码或输入连接码。', '确认移除',
+      async () => {
+        await api('forget', {});
+        joinPage('本机已从信任列表中移除。')
+      }, true);
   function render(state) {
+    const wasTrusted = s?.me.trusted;
+    const previousCount = s?.trustedCount;
+    if (s && s.me.id !== state.me.id) {
+      resetJobs();
+      resetHistory();
+      hideDialog();
+      listHash = inviteHash = membersHash = '';
+    }
     s = state;
     phase = 'in';
     net(true);
@@ -317,8 +396,9 @@
     $('join').hidden = $('status').hidden = true;
     const h = s.me.host;
     $('app').classList.toggle('guest', !h);
-    $('folder').hidden = $('connect').hidden = !h;
-    btn($('exit'), 'power', h ? '结束互传' : '退出互传');
+    $('folder').hidden = $('connect').hidden = $('show-local').hidden = !h;
+    $('show-shared').disabled = !h;
+    btn($('exit'), 'power', h ? '结束互传' : '断开连接');
     const invHash = JSON.stringify(s.invite);
     if (invHash !== inviteHash) {
       if (h) {
@@ -335,7 +415,15 @@
       }
       inviteHash = invHash;
     }
-    const key = JSON.stringify(s.members);
+    $('manage-trust').hidden = !h;
+    $('forget').hidden = h || !s.me.trusted;
+    if (h && (previousCount !== s.trustedCount || !$('manage-trust').textContent)) {
+      btn($('manage-trust'), 'trust', s.trustedCount ? '已信任 ' + s.trustedCount + ' 台' : '已信任的设备')
+    }
+    const newlyTrusted = h ? previousCount != null && previousCount < s.trustedCount :
+                             wasTrusted === false && s.me.trusted;
+    if (newlyTrusted) toast('已信任此设备');
+    const key = JSON.stringify([s.members, s.me.id, s.trustError]);
     if (key !== membersHash) {
       $('people').textContent = s.members.length;
       $('devices').replaceChildren();
@@ -346,15 +434,24 @@
         logo.append(node('i', 'online'));
         let title = node('div', 'name', m.name);
         title.title = m.name;
-        meta.append(
-            title,
-            node('div', 'sub', m.host ? (own ? '本机 · 主机' : '主机') : (own ? '本机' : '已连接')));
+        let label = m.host ? (own ? '本机' : '主机') : (own ? '本机' : '已连接');
+        if (!m.host && (own || h)) {
+          label = (own ? '本机 · ' : '') +
+              (m.trusted ? '已信任' : m.saving ? '等待确认' : deviceCode(m));
+        }
+        meta.append(title, node('div', 'sub' + (m.trusted ? ' trusted-label' : ''), label));
         row.append(logo, meta);
         if (own) row.append(action('edit', '修改设备名称', rename));
+        if (h && !m.host && !m.trusted) {
+          const trust = node('button', 'subtle trust-action', m.saving ? '撤回' : '信任');
+          trust.disabled = s.trustError;
+          trust.setAttribute('aria-label', (m.saving ? '撤回信任请求 ' : '信任 ') + m.name);
+          trust.onclick = () => proposeTrust(m);
+          row.append(trust)
+        }
         $('devices').append(row);
       }
-      $('note').textContent =
-          h ? '互传结束后，文件将保留在主机的收件箱。' : '共享文件保存在主机上，已连接的设备均可下载。';
+      $('note').hidden = !h || !s.trustError;
       membersHash = key;
     }
     $('space').hidden = !h || s.free < 0;
@@ -367,20 +464,39 @@
     const k = JSON.stringify(s.files);
     if (k !== listHash) {
       listHash = k;
-      renderFiles()
+      $('count').textContent = s.files.length;
+      $('count').hidden = !s.files.length;
+      if (localMode) loadHistory(true);
+      else renderFiles()
     }
   }
   async function poll() {
-    if (polling || phase === 'end' || phase === 'join') return;
+    if (polling || (phase !== 'in' && phase !== 'starting')) return;
     polling = true;
     let cur = cycle;
     try {
-      let value = await api('state');
+      let value;
+      try {
+        value = await api('state')
+      } catch (e) {
+        if (cur !== cycle || e.status !== 401 || (phase !== 'starting' && !s?.me.trusted)) throw e;
+        await api('resume', {});
+        value = await api('state')
+      }
+      if (cur === cycle && value.me.saving) {
+        try {
+          await api('resume/confirm', {});
+          value = await api('state')
+        } catch (e) {
+          if (e.status === 401) throw e;
+          toast(e.message)
+        }
+      }
       if (cur === cycle) render(value)
     } catch (e) {
       if (cur !== cycle) return;
       if (e.status === 401)
-        joinPage(s ? '连接已失效，请向主机确认新连接码。' : '');
+        joinPage(s ? '连接已失效，请重新连接。' : '');
       else if (phase === 'starting')
         message('暂时无法连接', '请检查主机是否正在运行。', '重新连接', () => location.reload());
       else
@@ -390,20 +506,17 @@
     }
   }
   function renderFiles() {
-    if (!s) return;
+    if (!s || localMode) return;
     const word = $('keyword').value.trim().toLowerCase(), all = s.files;
     if (!all.length) filter = 'all';
     let chosen = all.filter(
         f => (!word || (f.name + ' ' + f.sender).toLowerCase().includes(word)) &&
             (filter === 'all' || f.mine === (filter === 'mine')));
-    $('count').textContent = all.length;
     $('filters').hidden = !all.length;
     document.querySelectorAll('[data-filter]')
         .forEach(b => b.classList.toggle('active', b.dataset.filter === filter));
     $('empty').hidden = !!chosen.length;
-    $('empty').querySelector('strong').textContent = !all.length ? '还没有共享文件' : '没有匹配的文件';
-    $('empty').querySelector('p').textContent =
-        !all.length ? '发送后，已连接的设备都能在这里下载' : '换个关键词，或切换到“全部”查看';
+    $('empty').querySelector('strong').textContent = !all.length ? '暂无共享文件' : '未找到文件';
     $('rows').replaceChildren();
     const fragment = document.createDocumentFragment();
     for (const file of chosen) {
@@ -442,10 +555,10 @@
       ops.append(a);
       if (file.mine || s.me.host)
         ops.append(action(
-            'trash', '停止共享',
+            'unshare', '停止共享',
             () => modal(
-                '停止共享此文件？',
-                '“' + file.name + '”将从列表移除，主机上已保存的副本和已下载的文件会保留。', '停止共享',
+                '停止共享？',
+                '其他设备将无法再下载「' + file.name + '」。主机上的文件会保留。', '停止共享',
                 async () => {
                   await api('remove', {id: file.id});
                   await poll();
@@ -459,6 +572,165 @@
     }
     $('rows').append(fragment)
   }
+  let localMode = false, snapshot = null, requestId = 0, searchTimer;
+  const picked = new Set();
+  const localDate = new Intl.DateTimeFormat('zh-CN', {
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
+  });
+  function resetHistory(local = false) {
+    localMode = local;
+    requestId++;
+    clearTimeout(searchTimer);
+    picked.clear();
+    snapshot = null;
+    $('rows').replaceChildren();
+    $('local-tools').hidden = $('pages').hidden = $('filters').hidden = $('searchbox').hidden = true;
+    $('local-summary').textContent = '';
+    $('keyword').value = '';
+    const hint = local ? '搜索文件名' : '搜索文件名或设备名称';
+    $('keyword').setAttribute('aria-label', $('keyword').placeholder = hint);
+    $('folder').setAttribute('aria-label', $('folder').title = local ? '打开收件箱' : '打开收件文件夹');
+    $('show-local').setAttribute('aria-pressed', String(local));
+    $('show-shared').setAttribute('aria-pressed', String(!local));
+    document.querySelector('.files').classList.toggle('local', local)
+  }
+  $('show-shared').onclick = () => {
+    if (!localMode) return;
+    resetHistory();
+    renderFiles()
+  };
+  $('show-local').onclick = () => {
+    if (localMode || !s?.me.host) return;
+    resetHistory(true);
+    loadHistory(true)
+  };
+  function updatePicked() {
+    const chosen = snapshot.items.filter(f => picked.has(f.id));
+    const count = chosen.length, all = $('pick-all');
+    all.checked = count > 0 && count === snapshot.items.length;
+    all.indeterminate = count > 0 && !all.checked;
+    all.nextElementSibling.textContent = snapshot.count > snapshot.pageSize ? '全选本页' : '全选';
+    $('delete-picked').hidden = !count;
+    const total = count ? chosen.reduce((sum, f) => sum + f.size, 0) : snapshot.size;
+    $('local-summary').textContent =
+        (count ? '已选 ' + count : snapshot.count) + ' 项 · ' + pretty(total)
+  }
+  $('pick-all').onchange = () => {
+    const check = $('pick-all').checked;
+    picked.clear();
+    for (const input of $('rows').querySelectorAll('input')) {
+      input.checked = check;
+      if (check) picked.add(input.value)
+    }
+    updatePicked()
+  };
+  function confirmDelete(files) {
+    if (!s?.me.host || !localMode || !files.length) return;
+    const body = node('div');
+    const single = files.length === 1;
+    const size = pretty(files.reduce((sum, f) => sum + f.size, 0));
+    const label = single ? files[0].name : files.length + ' 个文件';
+    const info = node('div', 'delete-info');
+    info.append(node('b', '', label), node('div', 'sub',
+        single ? size + ' · ' + localDate.format(files[0].time) : size));
+    body.append(info, node('p', '', '所选文件将从主机收件箱中永久删除，无法撤销。' +
+        (files.some(f => f.shared) ? '删除后将停止共享。' : '')));
+    const ids = files.map(f => f.id).join(',');
+    const owner = s.me.id;
+    modal('删除本地文件？', body, '永久删除', async () => {
+      if (!localMode || s?.me.id !== owner) return;
+      let notice;
+      try {
+        const {deleted, failed} = await api('history/delete', {ids});
+        if (s?.me.id !== owner) return;
+        deleted.forEach(id => picked.delete(id));
+        notice = failed ? (deleted.length ? '已删除 ' + deleted.length + ' 项，' : '') +
+                            failed + ' 项未删除，请检查文件状态' : '已删除 ' + deleted.length + ' 项'
+      } catch (e) {
+        notice = e.status ? e.message : '请刷新列表确认删除结果'
+      }
+      if (s?.me.id !== owner) return;
+      await Promise.all([loadHistory(true), poll()]);
+      toast(notice)
+    }, true)
+  }
+  $('delete-picked').onclick = () => confirmDelete(snapshot.items.filter(f => picked.has(f.id)));
+  function historyRow(file) {
+    const row = node('div', 'row receipt'), label = node('label', 'receipt-line');
+    const input = node('input'), info = node('span', 'fileinfo');
+    const title = node('span', 'name', file.name), meta = node('span', 'sub');
+    input.type = 'checkbox';
+    input.value = file.id;
+    input.checked = picked.has(file.id);
+    input.setAttribute('aria-label', '选择 ' + file.name);
+    input.onchange = () => {
+      if (input.checked) picked.add(file.id);
+      else picked.delete(file.id);
+      updatePicked()
+    };
+    title.title = file.name;
+    meta.append(pretty(file.size), node('span', 'dot', '·'), localDate.format(file.time));
+    if (file.shared) meta.append(node('span', 'dot', '·'), node('span', 'live', '共享中'));
+    info.append(title, meta);
+    label.append(input, tile(file.name), info);
+    row.append(label, action('trash', '删除本地文件 ' + file.name, () => confirmDelete([file]), 'erase'));
+    return row
+  }
+  function historyStatus(text) {
+    $('local-tools').hidden = $('pages').hidden = true;
+    $('rows').replaceChildren();
+    $('empty').hidden = false;
+    $('empty').querySelector('strong').textContent = text
+  }
+  async function loadHistory(refresh, page = snapshot?.page || 0) {
+    if (!localMode || !s?.me.host) return;
+    clearTimeout(searchTimer);
+    const sequence = ++requestId;
+    const query = $('keyword').value.trim();
+    if (!snapshot && !$('rows').childElementCount) historyStatus('正在读取…');
+    try {
+      const data = await api('history', {page, query, refresh: refresh ? 1 : 0});
+      if (sequence !== requestId) return;
+      snapshot = data;
+      for (const id of picked) {
+        if (!data.items.some(f => id === f.id)) picked.delete(id)
+      }
+      if (!data.count) return historyStatus(query ? '未找到文件' : '暂无本地文件');
+      $('local-tools').hidden = false;
+      $('empty').hidden = true;
+      $('rows').replaceChildren(...data.items.map(historyRow));
+      updatePicked();
+      const pages = Math.ceil(data.count / data.pageSize);
+      $('pages').hidden = pages === 1;
+      $('prev').disabled = !data.page;
+      $('next').disabled = data.page === pages - 1;
+      $('page-number').textContent = (data.page + 1) + ' / ' + pages
+    } catch (e) {
+      if (sequence !== requestId) return;
+      snapshot = null;
+      picked.clear();
+      historyStatus(e.status ? e.message : '读取失败，请刷新')
+    }
+  }
+  function changePage(delta) {
+    const page = snapshot.page + delta;
+    picked.clear();
+    snapshot = null;
+    loadHistory(false, page);
+    $('show-local').scrollIntoView({block: 'nearest'})
+  }
+  $('prev').onclick = () => changePage(-1);
+  $('next').onclick = () => changePage(1);
+  function searchFiles() {
+    if (!localMode) return renderFiles();
+    requestId++;
+    clearTimeout(searchTimer);
+    picked.clear();
+    snapshot = null;
+    $('local-tools').hidden = $('pages').hidden = true;
+    $('rows').replaceChildren();
+    searchTimer = setTimeout(() => loadHistory(false), 150)
+  }
   $('find').onclick = () => {
     if (!$('searchbox').hidden) return $('closed').click();
     $('searchbox').hidden = false;
@@ -467,47 +739,63 @@
   $('closed').onclick = () => {
     $('keyword').value = '';
     $('searchbox').hidden = true;
-    renderFiles()
+    searchFiles()
   };
-  $('keyword').oninput = renderFiles;
+  $('keyword').oninput = searchFiles;
   document.querySelectorAll('[data-filter]').forEach(el => el.onclick = () => {
     filter = el.dataset.filter;
     renderFiles()
   });
   $('refresh').onclick = async () => {
+    if (localMode) return loadHistory(true);
     await poll();
-    if (!$('net').classList.contains('out')) toast('文件列表已更新')
   };
-  $('folder').onclick = () => api('folder', {}).catch(e => toast(e.message));
+  $('folder').onclick = () => api('folder', {scope: localMode ? 'history' : 'current'})
+      .catch(e => toast(e.message));
   $('rekey').onclick = () => modal(
       '更换连接码？',
-      '旧的二维码和连接码将立即失效。其他设备会断开，未完成的上传会取消，已收到的文件保留。',
-      '换码并断开', async () => {
+      '原连接码和二维码将失效。未受信任的设备将断开连接并停止上传。',
+      '更换连接码', async () => {
         await api('rekey', {});
         await poll();
         toast('连接码已更新')
       });
   $('exit').onclick = () => {
     const h = s.me.host;
+    const keep = s.me.trusted;
     modal(
-        h ? '结束本次互传？' : '退出本次互传？',
-        h ? '服务会停止，所有设备将断开。已收到的文件会保留在近传收件箱。' :
-            '未完成的上传会取消，已发送的文件仍可供其他设备下载。',
-        h ? '结束互传' : '退出互传', async () => {
-          await api(h ? 'stop' : 'leave', {});
+        h ? '结束本次互传？' : '断开连接？',
+        h ? '所有设备将断开连接。收件箱中的文件会保留。' :
+            '上传将中止。其他设备仍可下载已发送的文件。',
+        h ? '结束互传' : '断开连接', async () => {
+          cycle++;
+          phase = 'leaving';
+          try {
+            await api(h ? 'stop' : 'leave', {})
+          } catch (e) {
+            phase = 'in';
+            throw e
+          }
           resetJobs();
           if (h)
             message(
                 '互传已结束',
-                '已接收的文件保存在程序旁的“近传收件箱”中。再次互传时，双击 Lanlet.exe 即可。');
+                '文件已保存在「近传收件箱」中。');
+          else if (keep)
+            message('已断开连接', '下次用此浏览器打开同一网址，即可自动连接。', '重新连接',
+                    () => location.reload());
           else
-            joinPage('已退出本次互传。')
+            joinPage('已断开连接。')
         }, true)
   };
   $('help').onclick = () => {
     const help = node('div');
     help.innerHTML =
-        '<p><b>如何连接</b><br>两台设备连到同一个局域网。用相机扫码，或在浏览器地址栏中输入主机显示的短网址，再填 6 位连接码。若浏览器跳转搜索，请在网址前加 http:// 。复制地址时不会附带连接码。</p><p><b>文件保存在哪里</b><br>发送的文件会复制到主机程序旁的“近传收件箱”。其他设备点击下载，使用各自浏览器的下载目录。重名文件自动编号。停止共享和退出不会删除已保存的文件。</p><p><b>无法打开页面</b><br>短网址依赖局域网的 mDNS 支持。点“用 IP”切换成数字地址，优先选主机的 Wi-Fi 地址。确认两端不在访客网络，且 Windows 防火墙允许近传通过受信任的专用网络。更换网络后需退出并重开近传。</p><p><b>注意隐私</b><br>本工具用 HTTP 明文传输，连接码只控制加入权限。仅在可信网络中使用，所有加入的设备都能查看本次共享的文件。请勿打开来历不明的程序。</p><p>关闭网页不会退出主机服务。可从 Windows 托盘重新打开或结束互传。</p><a href="/licenses.txt" target="_blank" rel="noopener">开源组件许可</a>';
+        '<p><b>连接设备</b><br>在同一局域网内，扫描主机上的二维码，或打开主机显示的网址并输入连接码。短网址打不开时，点「IP 地址」。</p>' +
+        '<p><b>信任设备</b><br>在主机的「在线设备」中点「信任」。90 天内，用同一浏览器打开同一网址，无需再次输入连接码。</p>' +
+        '<p><b>管理文件</b><br>停止共享后，文件仍保留在主机收件箱中。只有主机可以在「本地历史」中永久删除文件。</p>' +
+        '<p><b>隐私</b><br>近传使用 HTTP 明文传输。已连接的设备都能查看共享文件，请仅在可信网络中使用。关闭网页后，近传仍在运行。</p>' +
+        '<a href="/licenses.txt" target="_blank" rel="noopener">开源许可</a>';
     modal('使用说明', help, '知道了')
   };
   let jobs = [], pumping = false;
@@ -559,14 +847,14 @@
         if (job.failed || job.paused) {
           job.failed = job.paused = false;
           job.row.classList.remove('failed');
-          sub.textContent = '等待继续';
+          sub.textContent = '等待发送';
           btn(toggle, 'pause');
           toggle.setAttribute('aria-label', toggle.title = '暂停');
           pump()
         } else {
           job.paused = true;
           job.xhr?.abort();
-          sub.textContent = '已暂停 · 请保持页面打开';
+          sub.textContent = '已暂停';
           btn(toggle, 'play');
           toggle.setAttribute('aria-label', toggle.title = '继续')
         }
@@ -597,7 +885,7 @@
         job.sub.textContent = Math.floor(ratio * 100) + '% · ' + pretty(job.file.size) + ' · ' +
             pretty(Math.max(0, done - job.base) / elapsed) + '/s'
       };
-      xhr.onabort = xhr.onerror = xhr.ontimeout = () => reject(err('连接中断，请继续发送'));
+      xhr.onabort = xhr.onerror = xhr.ontimeout = () => reject(err('连接已中断，请重试'));
       xhr.onload = () => {
         try {
           const d = JSON.parse(xhr.responseText);
@@ -606,7 +894,7 @@
           else
             reject(err(d.error, xhr.status))
         } catch {
-          reject(err('返回数据异常'))
+            reject(err('主机响应异常，请重试'))
         }
       };
       xhr.send(job.file.slice(from, end))
@@ -687,11 +975,10 @@
     e.target.value = ''
   };
   $('text').onclick = () => {
-    let body = node('div'), inp = node('textarea');
-    inp.placeholder = '输入或粘贴需要分享的文字';
+    const inp = node('textarea');
+    inp.placeholder = '输入或粘贴文字';
     inp.maxLength = 30000;
-    body.append(inp, node('div', 'muted', '将保存为 TXT 文件，其他设备可直接查看和复制。'));
-    modal('发送文字', body, '发送', () => {
+    modal('发送文字', inp, '发送', () => {
       if (!inp.value.trim()) {
         toast('请先输入文字');
         return false
@@ -728,9 +1015,18 @@
       e.returnValue = ''
     }
   });
-  async function enter(secret, code) {
+  async function enter(secret, code, tryResume = false) {
     const name = $('alias').value.trim() || device[1];
-    await api('join', {secret, code, kind: device[0], name});
+    let resumed = false;
+    if (tryResume) {
+      try {
+        await api('resume', {});
+        resumed = true
+      } catch (e) {
+        if (e.status !== 401) throw e
+      }
+    }
+    if (!resumed) await api('join', {secret, code, kind: device[0], name});
     phase = 'starting';
     filter = 'all';
     $('keyword').value = '';
@@ -746,7 +1042,7 @@
     e.preventDefault();
     const code = $('code').value.replace(/\D/g, '');
     if (code.length !== 6) {
-      $('joinmsg').textContent = '请输入完整的 6 位连接码';
+      $('joinmsg').textContent = '请输入 6 位连接码';
       return
     }
     const button = e.target.querySelector('button');
@@ -763,7 +1059,7 @@
     const key = settings.get('host') || settings.get('join');
     if (key) {
       try {
-        await enter(key, '')
+        await enter(key, '', !settings.has('host'))
       } catch (e) {
         joinPage(e.message)
       }
@@ -782,12 +1078,12 @@
     if (!secret) return;
     history.replaceState(null, '', location.pathname);
     if (phase === 'in' && jobs.length) {
-      toast('请先完成正在发送的文件');
+      toast('请等待文件发送完毕');
       return
     }
     if (phase === 'in' && s?.me.host && params.has('join')) return;
     try {
-      await enter(secret, '')
+      await enter(secret, '', !params.has('host'))
     } catch (e) {
       joinPage(e.message)
     }
