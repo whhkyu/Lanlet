@@ -21,7 +21,7 @@ subprocess.run(
         "/r:System.Drawing.dll",
     ]
     + ["/resource:web/" + n + "," + n for n in ASSETS]
-    + ["Relay.cs", "ShortLink.cs", r"tests\Listen.cs"],
+    + ["Relay.cs", "DeviceTrust.cs", "History.cs", "ShortLink.cs", r"tests\Listen.cs"],
     check=True,
 )
 

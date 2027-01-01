@@ -4,7 +4,7 @@ internal static class LocalSmoke
 {
     public static int Main(string[] args)
     {
-        var hub = new Hub(args[0]);
+        var hub = new Hub(args[0], System.IO.Path.Combine(args[0], ".test-settings"));
         try
         {
             hub.Start();
